@@ -1,0 +1,14 @@
+# Python bytecode & cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Game saving data (local high scores)
+highscores.json
+
+# System & IDE configs
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
