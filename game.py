@@ -213,6 +213,9 @@ class SnakeGame:
         # Pewaktuan game grid tick
         self.last_tick_time = pygame.time.get_ticks()
         self.game_over_timer = 0
+        
+        # AI Mode (Auto Pilot)
+        self.ai_mode = False
 
     def spawn_food(self):
         """Membuat makanan baru di lokasi acak yang aman (tidak menindih ular)."""
@@ -263,15 +266,22 @@ class SnakeGame:
                 elif self.state == STATE_PLAYING:
                     # Menambahkan input arah ke Queue dengan perlindungan anti-bug arah berlawanan
                     if event.key == pygame.K_UP:
+                        self.ai_mode = False
                         self.queue_direction("UP")
                     elif event.key == pygame.K_DOWN:
+                        self.ai_mode = False
                         self.queue_direction("DOWN")
                     elif event.key == pygame.K_LEFT:
+                        self.ai_mode = False
                         self.queue_direction("LEFT")
                     elif event.key == pygame.K_RIGHT:
+                        self.ai_mode = False
                         self.queue_direction("RIGHT")
                     elif event.key == pygame.K_ESCAPE or event.key == pygame.K_p:
                         self.state = STATE_PAUSED
+                    elif event.key == pygame.K_a:
+                        self.ai_mode = not self.ai_mode
+                        self.input_queue = [] # Kosongkan antrean input saat mengaktifkan AI
                         
                 elif self.state == STATE_PAUSED:
                     if event.key == pygame.K_ESCAPE or event.key == pygame.K_p or event.key == pygame.K_SPACE:
@@ -306,8 +316,13 @@ class SnakeGame:
 
     def game_tick(self):
         """Menjalankan satu langkah logika permainan (Snake Grid Update)."""
-        # 1. Ambil arah dari Input Queue jika ada
-        if self.input_queue:
+        # 1. Ambil arah dari AI atau Input Queue jika ada
+        if self.ai_mode:
+            ai_dir = self.calculate_ai_direction()
+            if ai_dir:
+                self.direction = ai_dir
+            self.input_queue = [] # Kosongkan antrean input saat AI berjalan
+        elif self.input_queue:
             self.direction = self.input_queue.pop(0)
             
         # 2. Hitung posisi kepala ular berikutnya
@@ -447,8 +462,8 @@ class SnakeGame:
         diff_lbl = self.fonts["body"].render("DIFFICULTY", True, COLOR_TEXT_MUTED)
         diff_name = self.current_diff["name"]
         diff_val = self.fonts["score"].render(diff_name, True, self.current_diff["color"])
-        surface.blit(diff_lbl, (180, 20))
-        surface.blit(diff_val, (180, 45))
+        surface.blit(diff_lbl, (170, 20))
+        surface.blit(diff_val, (170, 45))
         
         # Gambar Skor Tertinggi (High Score)
         hs_lbl = self.fonts["body"].render("HIGH SCORE", True, COLOR_TEXT_MUTED)
@@ -462,13 +477,29 @@ class SnakeGame:
             hs_color = COLOR_TEXT_LIGHT
             
         hs_val = self.fonts["score"].render(hs_val_str, True, hs_color)
-        surface.blit(hs_lbl, (350, 20))
-        surface.blit(hs_val, (350, 45))
+        surface.blit(hs_lbl, (320, 20))
+        surface.blit(hs_val, (320, 45))
         
-        # Tip Tombol Jeda (Pause)
+        # Gambar Status AI Mode
+        ai_lbl = self.fonts["body"].render("AUTO PILOT", True, COLOR_TEXT_MUTED)
+        if self.ai_mode:
+            ai_color = COLOR_SNAKE_HEAD  # Mint Green Neon
+            ai_text = "ENABLED"
+        else:
+            ai_color = (244, 63, 94)    # Pink/Red Neon
+            ai_text = "DISABLED"
+        ai_val = self.fonts["score"].render(ai_text, True, ai_color)
+        surface.blit(ai_lbl, (480, 20))
+        surface.blit(ai_val, (480, 45))
+
+        # Tip Tombol Jeda & Auto Pilot (Pause & AI)
         if self.state == STATE_PLAYING:
-            pause_tip = self.fonts["body"].render("Press ESC / P to Pause", True, COLOR_TEXT_MUTED)
-            surface.blit(pause_tip, (SCREEN_WIDTH - 220, 40))
+            ctrl_lbl = self.fonts["body"].render("CONTROLS", True, COLOR_TEXT_MUTED)
+            pause_tip = self.fonts["body"].render("ESC/P : Pause", True, COLOR_TEXT_LIGHT)
+            auto_tip = self.fonts["body"].render("A : Auto Pilot", True, COLOR_TEXT_LIGHT)
+            surface.blit(ctrl_lbl, (640, 20))
+            surface.blit(pause_tip, (640, 45))
+            surface.blit(auto_tip, (640, 65))
 
     def draw_snake(self, surface):
         """Menggambar tubuh ular yang halus bergradasi lengkap dengan mata dinamis."""
@@ -654,7 +685,10 @@ class SnakeGame:
         blink = int((pygame.time.get_ticks() // 400) % 2)
         inst_color = COLOR_TEXT_LIGHT if blink == 1 else COLOR_TEXT_MUTED
         inst_surf = self.fonts["body"].render("Press ENTER or SPACE to Start", True, inst_color)
-        surface.blit(inst_surf, (SCREEN_WIDTH // 2 - inst_surf.get_width() // 2, card_y + card_h - 40))
+        surface.blit(inst_surf, (SCREEN_WIDTH // 2 - inst_surf.get_width() // 2, card_y + card_h - 55))
+        
+        ai_tip_surf = self.fonts["body"].render("Press 'A' during game to toggle Auto Pilot", True, COLOR_TEXT_MUTED)
+        surface.blit(ai_tip_surf, (SCREEN_WIDTH // 2 - ai_tip_surf.get_width() // 2, card_y + card_h - 25))
 
     def draw_paused(self, surface):
         """Menggambar overlay jeda (Pause Screen) transparan yang modern."""
@@ -753,6 +787,7 @@ class SnakeGame:
             else:
                 self.draw_grid(self.game_surface)
                 self.draw_food(self.game_surface)
+                self.draw_ai_path(self.game_surface)
                 self.draw_snake(self.game_surface)
                 
                 # Menggambar partikel permainan di atas ular/makanan
@@ -785,6 +820,129 @@ class SnakeGame:
             
             # 7. Batasi kinerja ke 60 frame per detik (FPS) stabil
             self.clock.tick(60)
+
+    def find_path_bfs(self, start, target):
+        """Mencari jalur terpendek dari start ke target menggunakan BFS."""
+        queue = [[start]]
+        visited = {tuple(start)}
+        
+        # Tubuh ular (kecuali ujung ekor karena akan bergeser saat ular melangkah)
+        # dihitung sebagai rintangan.
+        obstacles = set(tuple(p) for p in self.snake[:-1])
+        
+        while queue:
+            path = queue.pop(0)
+            current = path[-1]
+            
+            if current == target:
+                return path
+                
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                neighbor = [current[0] + dx, current[1] + dy]
+                neighbor_tuple = tuple(neighbor)
+                
+                # Pastikan berada di dalam batas grid permainan
+                if 0 <= neighbor[0] < GRID_WIDTH and 0 <= neighbor[1] < GRID_HEIGHT:
+                    if neighbor_tuple not in visited and neighbor_tuple not in obstacles:
+                        visited.add(neighbor_tuple)
+                        new_path = list(path)
+                        new_path.append(neighbor)
+                        queue.append(new_path)
+        return None
+
+    def get_reachable_space_size(self, start):
+        """Menghitung total grid kosong yang dapat dijangkau dari titik start menggunakan BFS."""
+        queue = [start]
+        visited = {tuple(start)}
+        obstacles = set(tuple(p) for p in self.snake[:-1])
+        
+        count = 0
+        while queue:
+            current = queue.pop(0)
+            count += 1
+            
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                neighbor = [current[0] + dx, current[1] + dy]
+                neighbor_tuple = tuple(neighbor)
+                
+                if 0 <= neighbor[0] < GRID_WIDTH and 0 <= neighbor[1] < GRID_HEIGHT:
+                    if neighbor_tuple not in visited and neighbor_tuple not in obstacles:
+                        visited.add(neighbor_tuple)
+                        queue.append(neighbor)
+        return count
+
+    def get_fallback_direction(self):
+        """Mencari arah aman alternatif dengan sisa ruang gerak terbesar saat jalur ke makanan terhalang."""
+        head = self.snake[0]
+        best_direction = None
+        max_space = -1
+        
+        directions = {
+            "UP": [0, -1],
+            "DOWN": [0, 1],
+            "LEFT": [-1, 0],
+            "RIGHT": [1, 0]
+        }
+        
+        obstacles = set(tuple(p) for p in self.snake[:-1])
+        
+        for dir_name, offset in directions.items():
+            neighbor = [head[0] + offset[0], head[1] + offset[1]]
+            neighbor_tuple = tuple(neighbor)
+            
+            if 0 <= neighbor[0] < GRID_WIDTH and 0 <= neighbor[1] < GRID_HEIGHT:
+                if neighbor_tuple not in obstacles:
+                    space_size = self.get_reachable_space_size(neighbor)
+                    if space_size > max_space:
+                        max_space = space_size
+                        best_direction = dir_name
+                        
+        return best_direction
+
+    def calculate_ai_direction(self):
+        """Menentukan arah terbaik bagi ular otomatis (Auto Pilot) menggunakan BFS & fallback."""
+        if not self.snake or not self.food_pos:
+            return None
+            
+        head = self.snake[0]
+        path = self.find_path_bfs(head, self.food_pos)
+        
+        if path and len(path) > 1:
+            next_step = path[1]
+            dx = next_step[0] - head[0]
+            dy = next_step[1] - head[1]
+            
+            if dx == 1: return "RIGHT"
+            elif dx == -1: return "LEFT"
+            elif dy == 1: return "DOWN"
+            elif dy == -1: return "UP"
+            
+        # Jika tidak ada jalur ke makanan, gunakan fallback untuk bertahan hidup di ruang paling luas
+        return self.get_fallback_direction()
+
+    def draw_ai_path(self, surface):
+        """Menggambar visualisasi petunjuk jalur otomatis (proyeksi neon)."""
+        if not self.ai_mode or not self.snake or not self.food_pos:
+            return
+            
+        path = self.find_path_bfs(self.snake[0], self.food_pos)
+        if not path or len(path) <= 2:
+            return
+            
+        # Gambar titik-titik neon cyan di tengah setiap grid pada jalur (kecuali kepala dan makanan)
+        for segment in path[1:-1]:
+            cx = segment[0] * CELL_SIZE + CELL_SIZE // 2
+            cy = segment[1] * CELL_SIZE + UI_HEIGHT + CELL_SIZE // 2
+            
+            # Pulse intensitas cahaya berdasarkan waktu
+            time_ms = pygame.time.get_ticks()
+            alpha = int(120 + math.sin(time_ms * 0.01) * 60)
+            
+            # Surface transparan untuk efek neon glow
+            dot_surf = pygame.Surface((8, 8), pygame.SRCALPHA)
+            color = (56, 189, 248, alpha) # Cyan/Blue Neon dengan alpha
+            pygame.draw.circle(dot_surf, color, (4, 4), 3)
+            surface.blit(dot_surf, (cx - 4, cy - 4))
 
 if __name__ == "__main__":
     game = SnakeGame()
